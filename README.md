@@ -80,9 +80,9 @@ cmd /c "npm start"
 ### 2) السيرفر — Render
 
 1. أنشئ حسابًا على <https://render.com> واربط مستودع GitHub.
-2. **New → Web Service** واختر المستودع.
+2. **New → Web Service** واختر المستودع المستقل: `https://github.com/fathysakr/saqr-lab`.
 3. الإعدادات:
-   - **Root Directory:** `saqr-lab`
+   - **Root Directory:** `.`
    - **Runtime:** `Node`
    - **Build Command:** `npm install`
    - **Start Command:** `node server/index.js`
