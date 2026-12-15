@@ -45,7 +45,7 @@ PostgreSQL (DATABASE_URL)   — أو ملف JSON محلي للتطوير فقط
 ### أ) بدون قاعدة بيانات (ملف JSON — للتجربة فقط)
 
 ```powershell
-cd F:\at7dak\saqr-lab
+cd F:\saqr-lab
 cmd /c "npm install"
 cmd /c "npm start"
 ```
@@ -57,7 +57,7 @@ cmd /c "npm start"
 ### ب) مع PostgreSQL (قريب من بيئة الإنتاج)
 
 ```powershell
-cd F:\at7dak\saqr-lab
+cd F:\saqr-lab
 docker run -d --name saqrlab-pg -e POSTGRES_PASSWORD=saqrpass -e POSTGRES_DB=saqrlab -p 55432:5432 postgres:16-alpine
 $env:DATABASE_URL="postgresql://postgres:saqrpass@127.0.0.1:55432/saqrlab"
 cmd /c "npm start"
@@ -161,7 +161,7 @@ docker run -d --name saqr-lab -p 3000:3000 \
 **غيّر كلمات المرور قبل الاستخدام الحقيقي** من صفحة **الإعدادات → تغيير كلمة المرور** (متاح للأدمن لكل المستخدمين)، أو من سطر الأوامر:
 
 ```powershell
-cd F:\at7dak\saqr-lab
+cd F:\saqr-lab
 $env:DATABASE_URL="postgresql://..."
 cmd /c "npm run set-password -- admin كلمة-مرور-جديدة"
 ```
