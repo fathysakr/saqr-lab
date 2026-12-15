@@ -348,12 +348,36 @@
   const TEST_BY_CODE = {};
   TEST_CATALOG.forEach(t => { TEST_BY_CODE[t.code] = t; });
 
-  function getTestByCode(code) { return TEST_BY_CODE[code] || null; }
+  function getAllCatalog() {
+    return (Array.isArray(db.catalog) && db.catalog.length > 0) ? db.catalog : TEST_CATALOG;
+  }
+  function getTestByCode(code) {
+    return getAllCatalog().find(t => t.code === code) || TEST_BY_CODE[code] || null;
+  }
   function getTestByName(name) {
-    return TEST_CATALOG.find(t => t.name === name) || null;
+    return getAllCatalog().find(t => t.name === name) || TEST_CATALOG.find(t => t.name === name) || null;
   }
   function getTestByCodeOrName(codeOrName) {
     return getTestByCode(codeOrName) || getTestByName(codeOrName) || null;
+  }
+  function reportStatusBadge(status) {
+    const map = {
+      Draft: { label: 'Draft', cls: 'pending' },
+      Final: { label: 'Final', cls: 'review' },
+      Delivered: { label: 'Delivered', cls: 'done' },
+      Cancelled: { label: 'Cancelled', cls: 'review' }
+    };
+    const s = map[status] || map.Draft;
+    return `<span class="badge ${s.cls}"><span class="badge-dot"></span>${s.label}</span>`;
+  }
+  function englishFlag(flag) {
+    if (flag === 'H') return '<span class="print-flag-h">High ↑</span>';
+    if (flag === 'L') return '<span class="print-flag-l">Low ↓</span>';
+    return '<span class="print-flag-n">Normal</span>';
+  }
+  function formatDeliveryDate(value) {
+    if (!value) return '—';
+    try { return new Date(value).toLocaleDateString('en-CA'); } catch (e) { return String(value); }
   }
 
   // -------------------- UTILITIES --------------------
@@ -573,6 +597,17 @@
     return apiCall('/api/state');
   }
 
+  async function fetchExtras() {
+    const [reports, catalog, doctors] = await Promise.all([
+      apiCall('/api/reports'),
+      apiCall('/api/catalog'),
+      apiCall('/api/doctors')
+    ]);
+    db.reports = reports.reports || [];
+    db.catalog = catalog.catalog || [];
+    db.doctors = doctors.doctors || [];
+  }
+
   // -------------------- AUTH --------------------
   async function login(username, password, remember) {
     try {
@@ -591,7 +626,7 @@
   function handleSessionExpired() {
     stopSync();
     currentUser = null;
-    db = { meta: {}, samples: [] };
+    db = { meta: {}, samples: [], reports: [], catalog: [], doctors: [] };
     showLogin();
     toast('انتهت الجلسة. يرجى تسجيل الدخول من جديد.', 'warn');
   }
@@ -600,7 +635,7 @@
     try { await apiCall('/api/auth/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
     stopSync();
     currentUser = null;
-    db = { meta: {}, samples: [] };
+    db = { meta: {}, samples: [], reports: [], catalog: [], doctors: [] };
     showLogin();
     toast('تم تسجيل الخروج بنجاح.');
   }
@@ -610,11 +645,13 @@
   }
 
   // -------------------- RENDERING --------------------
-  let db = { meta: {}, samples: [] };
+  let db = { meta: {}, samples: [], reports: [], catalog: [], doctors: [] };
   let currentUser = null;
   let dashPage = 1;
   let lastRevision = -1;
   let syncTimer = null;
+  let adminFilteredReports = [];
+  let patientSearchTimer = null;
   const DASH_PAGE_SIZE = 5;
 
   function getTodaySamples() {
@@ -765,34 +802,52 @@
   }
 
   function renderReportsPage() {
-    const qv = ($('reportsSearch').value || '').trim().toLowerCase();
-    let rows = db.samples.filter(s => s.status === 'done').slice().sort((a,b) => (b.date + b.time).localeCompare(a.date + a.time));
-    if (qv) rows = rows.filter(s => (s.id + ' ' + s.patient + ' ' + s.test).toLowerCase().includes(qv));
-    const tbody = $('reportsBody');
-    if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="empty-row">لا توجد تقارير جاهزة للطباعة.</td></tr>`;
-    } else {
-      tbody.innerHTML = rows.map(s => `
-        <tr>
-          <td><span class="cell-id">${escapeHtml(s.id)}</span></td>
-          <td>
-            <div class="patient-cell">
-              <span class="patient-avatar">${escapeHtml(initials(s.patient))}</span>
-              <span class="patient-name">${escapeHtml(s.patient)}</span>
-            </div>
-          </td>
-          <td class="test-type">${escapeHtml(s.test)}</td>
-          <td class="time-cell">${escapeHtml(formatDateAr(s.date))} - ${escapeHtml(formatTimeISO(s.time))}</td>
-          <td>
-            <button class="action-link" data-action="print-report" data-id="${escapeHtml(s.id)}">
-              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><path d="M7 8V3H17V8" stroke="currentColor" stroke-width="1.6"/><path d="M7 17H5C3.89543 17 3 16.1046 3 15V10C3 8.89543 3.89543 8 5 8H19C20.1046 8 21 8.89543 21 10V15C21 16.1046 20.1046 17 19 17H17" stroke="currentColor" stroke-width="1.6"/><rect x="7" y="14" width="10" height="7" rx="1" stroke="currentColor" stroke-width="1.6"/></svg>
-              طباعة التقرير
-            </button>
-          </td>
-        </tr>
-      `).join('');
+    const qv = ($('reportsSearch') ? $('reportsSearch').value : '').trim().toLowerCase();
+    let rows = (db.reports || []).slice().sort((a, b) => {
+      const ad = String(a.delivery_date || a.date || '');
+      const bd = String(b.delivery_date || b.date || '');
+      return bd.localeCompare(ad) || String(b.report_number).localeCompare(String(a.report_number));
+    });
+    if (qv) {
+      rows = rows.filter(r => [r.report_number, r.patient, r.file_number, r.doctor_name, r.status, (r.tests || []).map(t => t.name).join(' ')]
+        .join(' ').toLowerCase().includes(qv));
     }
-    $('reportsCount').innerHTML = `عدد التقارير الجاهزة: <strong>${rows.length}</strong>`;
+    const tbody = $('reportsBody');
+    if (!tbody) return;
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-row">لا توجد تقارير مطابقة.</td></tr>`;
+    } else {
+      const isAdmin = currentUser && currentUser.role === 'admin';
+      tbody.innerHTML = rows.map(r => {
+        const canPrint = ['Final', 'Delivered'].includes(r.status);
+        const testNames = (r.tests || []).map(t => t.name).join('، ');
+        return `
+          <tr>
+            <td><span class="cell-id">${escapeHtml(r.report_number)}</span><div class="sub-cell">${escapeHtml(testNames)}</div></td>
+            <td>
+              <div class="patient-cell">
+                <span class="patient-avatar">${escapeHtml(initials(r.patient))}</span>
+                <span class="patient-name">${escapeHtml(r.patient)}</span>
+              </div>
+              <div class="sub-cell">File: ${escapeHtml(r.file_number || '—')}</div>
+            </td>
+            <td>${escapeHtml(r.doctor_name || '—')}</td>
+            <td>${reportStatusBadge(r.status)}</td>
+            <td><span class="count-pill">${Number(r.print_count) || 0}</span></td>
+            <td class="time-cell">${escapeHtml(formatDeliveryDate(r.first_printed_at))}</td>
+            <td>
+              <div class="row-actions">
+                <button class="action-link" data-action="preview-report" data-id="${r.id}">معاينة</button>
+                ${canPrint ? `<button class="action-link" data-action="print-report" data-id="${r.id}">طباعة</button>` : `<button class="action-link muted" title="التقرير يجب أن يكون Final أو Delivered">طباعة</button>`}
+                <button class="action-link muted" data-action="export-word" data-id="${r.id}">Word</button>
+                <button class="action-link muted" data-action="export-excel" data-id="${r.id}">Excel</button>
+                ${isAdmin ? `<button class="action-link muted" data-action="report-details" data-id="${r.id}">سجلات</button>` : ''}
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+    $('reportsCount').innerHTML = `عدد التقارير: <strong>${rows.length}</strong>`;
   }
 
   function renderInvoicesPage() {
@@ -834,7 +889,7 @@
   function renderCatalogPage() {
     const qv = ($('catalogSearch').value || '').trim().toLowerCase();
     const groupF = ($('catalogGroup') ? $('catalogGroup').value : 'all');
-    let rows = TEST_CATALOG.slice();
+    let rows = getAllCatalog().slice();
     if (groupF && groupF !== 'all') rows = rows.filter(t => t.group === groupF);
     if (qv) rows = rows.filter(t => (t.code + ' ' + t.name + ' ' + t.group + ' ' + (t.sampleType||'')).toLowerCase().includes(qv));
     const tbody = $('catalogBody');
@@ -986,18 +1041,16 @@
     } catch (e) { return isoStr; }
   }
 
-  function populateTestSelect() {
-    const sel = $('pTest');
+  function fillTestSelect(sel, placeholder) {
     if (!sel) return;
     const current = sel.value;
-    // keep first placeholder
-    sel.innerHTML = '<option value="">اختر نوع التحليل...</option>';
+    sel.innerHTML = `<option value="">${placeholder || 'اختر نوع التحليل...'}</option>`;
     const groups = {};
-    TEST_CATALOG.forEach(t => {
+    getAllCatalog().forEach(t => {
       if (!groups[t.group]) groups[t.group] = [];
       groups[t.group].push(t);
     });
-    Object.keys(groups).forEach(g => {
+    Object.keys(groups).sort().forEach(g => {
       const og = document.createElement('optgroup');
       og.label = g;
       groups[g].forEach(t => {
@@ -1011,6 +1064,11 @@
     if (current) sel.value = current;
   }
 
+  function populateTestSelect() {
+    fillTestSelect($('pTest'), 'اختر نوع التحليل...');
+    qa('.extra-test-code').forEach(sel => fillTestSelect(sel, 'اختر تحليلًا إضافيًا...'));
+  }
+
   function renderAll() {
     populateTestSelect();
     renderStats();
@@ -1021,6 +1079,9 @@
     renderInvoicesPage();
     renderCatalogPage();
     renderSettingsUsers();
+    fillDoctorLists();
+    renderAdminCatalog();
+    renderAdminReports();
     updateLastUpdate();
   }
 
@@ -1055,7 +1116,7 @@
     if (page === 'reports') { renderReportsPage(); }
     if (page === 'invoices') { renderInvoicesPage(); }
     if (page === 'catalog') { renderCatalogPage(); }
-    if (page === 'settings') { renderSettingsUsers(); }
+    if (page === 'settings') { renderSettingsUsers(); renderAdminReports(); renderAdminCatalog(); fillDoctorLists(); }
     try { history.replaceState(null, '', '#'+page); } catch(e) { location.hash = '#'+page; }
     const main = document.querySelector('.main');
     if (main) main.scrollTop = 0;
@@ -1137,7 +1198,7 @@
       ${s.notes ? `<div class="sample-notes"><strong>ملاحظات:</strong> ${escapeHtml(s.notes)}</div>` : ''}
       <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;">
         <button class="btn-primary" type="button" id="viewToEditBtn" data-id="${escapeHtml(s.id)}">إدخال / تعديل النتيجة</button>
-        ${s.status === 'done' ? `<button class="btn-secondary" type="button" id="viewToPrintBtn" data-id="${escapeHtml(s.id)}">طباعة التقرير</button>` : ''}
+        ${s.reportId ? `<button class="btn-secondary" type="button" id="viewToPrintBtn" data-id="${escapeHtml(s.reportId)}">معاينة التقرير</button>` : ''}
       </div>
     `;
     openInfoModal('تفاصيل العينة والنتيجة', 'عرض نتيجة التحليل مقارنة بالمعدلات الطبيعية.', body, true);
@@ -1145,7 +1206,7 @@
       const ebtn = $('viewToEditBtn');
       const pbtn = $('viewToPrintBtn');
       if (ebtn) ebtn.addEventListener('click', () => { closeInfoModal(); openEditResult(id); });
-      if (pbtn) pbtn.addEventListener('click', () => { closeInfoModal(); printReport(id); });
+      if (pbtn) pbtn.addEventListener('click', () => { closeInfoModal(); openReportPreview(pbtn.getAttribute('data-id')); });
     }, 0);
   }
 
@@ -1322,7 +1383,8 @@
           if (s.status !== 'done') {
             toast('تم الحفظ. لا يمكن الطباعة قبل اكتمال الحالة.', 'warn');
           } else {
-            setTimeout(() => printReport(s.id), 250);
+            if (s.reportId) setTimeout(() => printReport(s.reportId), 250);
+            else toast('تم الحفظ. لا يمكن طباعة تقرير لهذه العينة.', 'warn');
           }
         }
       }
@@ -1336,97 +1398,211 @@
     }, 0);
   }
 
-  function printReport(id) {
-    const s = db.samples.find(x => x.id === id);
-    if (!s) { toast('لم يتم العثور على العينة.', 'error'); return; }
-    if (s.status !== 'done') { toast('لا يمكن طباعة التقرير قبل اكتمال النتيجة.', 'warn'); return; }
-    const invNo = 'INV-' + s.id.replace('LAB-', '');
-    const now = new Date();
-    const printedAt = now.toLocaleString('ar-EG', { year:'numeric', month:'long', day:'numeric', hour:'2-digit', minute:'2-digit' });
-    const t = getTestByCodeOrName(s.testCode || s.test);
-    const rows = (s.results && s.results.length > 0) ? s.results.map(r => {
-      const flag = r.flag || (t ? computeFlag((t.parameters.find(p=>p.key===r.key)||{}), r.value, s.gender) : '');
-      const flagText = flag === 'H' ? 'مرتفع' : (flag === 'L' ? 'منخفض' : ((r.value === '' || r.value == null) ? '' : 'طبيعي'));
-      const flagClass = flag === 'H' ? 'print-flag-h' : (flag === 'L' ? 'print-flag-l' : 'print-flag-n');
-      const val = (r.value === '' || r.value == null) ? '—' : r.value;
-      return `
-        <tr class="${flag==='H'?'print-row-high':(flag==='L'?'print-row-low':'')}">
-          <td>${escapeHtml(r.name)}</td>
-          <td class="print-val ${flagClass}">${escapeHtml(val)}</td>
-          <td style="direction:ltr;text-align:center;">${escapeHtml(r.unit || '')}</td>
-          <td>${escapeHtml(r.ref || '')}</td>
-          <td class="${flagClass}">${escapeHtml(flagText)}</td>
-        </tr>`;
-    }).join('') : `<tr><td colspan="5">${escapeHtml(s.resultText || '—')}</td></tr>`;
+  function englishDoctor(name) {
+    const value = String(name || '');
+    if (/[A-Za-z]/.test(value)) return value;
+    return 'Dr. Essam Sakr';
+  }
 
-    const area = $('printArea');
-    area.innerHTML = `
-      <div class="print-report">
+  function printableReport(report) {
+    if (!report || !report.snapshot) return report;
+    return Object.assign({}, report, report.snapshot, {
+      id: report.id,
+      status: report.status,
+      print_count: report.print_count,
+      first_printed_at: report.first_printed_at
+    });
+  }
+
+  async function buildReportHtml(source, live) {
+    const report = source || {};
+    const tests = Array.isArray(report.tests) ? report.tests : ((live && live.tests) || []);
+    const meta = db.meta || {};
+    let qrHtml = '';
+    if (live && live.id) {
+      try {
+        const qr = await apiCall('/api/reports/' + live.id + '/qr');
+        qrHtml = `<img src="${qr.dataUrl}" alt="Verification QR" class="print-qr-img" /><div class="print-qr-caption">Scan to verify report details</div>`;
+      } catch (e) { qrHtml = '<div class="print-qr-caption">QR unavailable</div>'; }
+    }
+    const testSections = tests.map(t => {
+      const rows = (t.results || []).map(r => {
+        const val = (r.value === '' || r.value == null) ? '—' : r.value;
+        return `
+          <tr class="${r.flag === 'H' ? 'print-row-high' : (r.flag === 'L' ? 'print-row-low' : '')}">
+            <td>${escapeHtml(r.name || r.key)}</td>
+            <td class="print-val">${escapeHtml(val)}</td>
+            <td>${escapeHtml(r.unit || '—')}</td>
+            <td>${escapeHtml(r.ref || '—')}</td>
+            <td>${englishFlag(r.flag)}</td>
+          </tr>`;
+      }).join('') || `<tr><td colspan="5">No structured results entered.</td></tr>`;
+      return `
+        <div class="print-test-block">
+          <h3 class="print-section-title">${escapeHtml(t.name || t.code)} <span class="print-test-code">(${escapeHtml(t.code || '')})</span></h3>
+          <table class="print-table">
+            <thead><tr><th>Test</th><th>Result</th><th>Unit</th><th>Reference Range</th><th>Flag</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+          ${t.result_text ? `<p class="print-notes">${escapeHtml(t.result_text)}</p>` : ''}
+        </div>`;
+    }).join('') || '<p class="print-notes">No tests attached to this report.</p>';
+
+    const delivery = report.first_printed_at || (live && live.first_printed_at) || null;
+    return `
+      <div class="print-report" dir="ltr">
         <div class="print-header">
           <div class="print-brand">
-            <div class="print-logo">
-              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" width="34" height="34">
-                <path d="M9 3H15V8L20 18C20.6 19.2 19.8 20.5 18.5 20.5H5.5C4.2 20.5 3.4 19.2 4 18L9 8V3Z" stroke="#2F5647" stroke-width="1.4" stroke-linejoin="round"/>
-                <path d="M9 3H15" stroke="#2F5647" stroke-width="1.4" stroke-linecap="round"/>
-                <path d="M8 14H16" stroke="#5B8A8B" stroke-width="1.2" stroke-linecap="round"/>
-              </svg>
-            </div>
+            <div class="print-logo"><span>SL</span></div>
             <div>
-              <h1 class="print-brand-name">صقر لاب</h1>
-              <div class="print-brand-sub">Saqr Lab — معمل التحاليل الطبية</div>
-              <div class="print-brand-sub">بإشراف: الدكتور عصام صقر</div>
+              <h1 class="print-brand-name">Saqr Lab</h1>
+              <div class="print-brand-sub">Medical Laboratory — ${escapeHtml(meta.labName || 'Saqr Lab')}</div>
+              <div class="print-brand-sub">Supervised by ${escapeHtml(englishDoctor(meta.doctor))}</div>
             </div>
           </div>
           <div class="print-doc-meta">
-            <p class="print-doc-title">تقرير نتيجة تحليل طبي</p>
-            <div class="print-meta">رقم العينة: <strong style="direction:ltr;display:inline-block;">${escapeHtml(s.id)}</strong></div>
-            <div class="print-meta">رقم الفاتورة: <strong style="direction:ltr;display:inline-block;">${escapeHtml(invNo)}</strong></div>
-            <div class="print-meta">تاريخ الطباعة: ${escapeHtml(printedAt)}</div>
+            <p class="print-doc-title">MEDICAL TEST REPORT</p>
+            <div class="print-meta"><strong>Report No:</strong> ${escapeHtml(report.report_number || '—')}</div>
+            <div class="print-meta"><strong>Status:</strong> ${escapeHtml(report.status || (live && live.status) || '—')}</div>
+            <div class="print-meta"><strong>Print Count:</strong> ${escapeHtml((live && live.print_count) || (report.print_count) || 0)}</div>
           </div>
         </div>
 
-        <div class="print-section">
-          <h3 class="print-section-title">بيانات المريض</h3>
-          <div class="print-grid">
-            <div class="print-field"><span class="k">اسم المريض:</span> <span class="v">${escapeHtml(s.patient)}</span></div>
-            <div class="print-field"><span class="k">النوع / العمر:</span> <span class="v">${escapeHtml((s.gender || '—') + (s.age ? ' / ' + s.age + ' سنة' : ''))}</span></div>
-            <div class="print-field"><span class="k">رقم الهاتف:</span> <span class="v" style="direction:ltr;display:inline-block;">${escapeHtml(s.phone || '—')}</span></div>
-            <div class="print-field"><span class="k">تاريخ العينة:</span> <span class="v">${escapeHtml(formatDateAr(s.date))} - ${escapeHtml(formatTimeISO(s.time))}</span></div>
+        <table class="print-info-table">
+          <tbody>
+            <tr><th>Patient Name</th><td>${escapeHtml(report.patient || '—')}</td><th>Age</th><td>${escapeHtml(report.age == null ? '—' : report.age)}</td></tr>
+            <tr><th>Gender</th><td>${escapeHtml(report.gender || '—')}</td><th>File Number</th><td>${escapeHtml(report.file_number || '—')}</td></tr>
+            <tr><th>Referring Doctor</th><td>${escapeHtml(report.doctor_name || '—')}</td><th>Sample Date</th><td>${escapeHtml(report.date || '—')} ${escapeHtml(report.time || '')}</td></tr>
+            <tr><th>First Print Date / Delivery Date</th><td colspan="3">${escapeHtml(formatDeliveryDate(delivery))}</td></tr>
+          </tbody>
+        </table>
+
+        ${testSections}
+
+        ${report.notes ? `<p class="print-notes"><strong>Notes:</strong> ${escapeHtml(report.notes)}</p>` : ''}
+
+        <div class="print-bottom">
+          <div class="print-signatures">
+            <div class="print-sign"><div class="print-sign-line">Lab Technician Signature</div></div>
+            <div class="print-sign"><div class="print-sign-line">Doctor Signature</div></div>
+            <div class="print-sign"><div class="print-sign-line">Clinic Stamp</div></div>
           </div>
+          <div class="print-qr">${qrHtml}</div>
         </div>
 
-        <div class="print-section">
-          <h3 class="print-section-title">نتيجة التحليل: ${escapeHtml(s.test)}</h3>
-          <table class="print-table">
-            <thead>
-              <tr>
-                <th>الاختبار (Test)</th>
-                <th>النتيجة (Result)</th>
-                <th>الوحدة (Unit)</th>
-                <th>المعدل الطبيعي (Reference)</th>
-                <th>الدلالة (Flag)</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
-          ${s.notes ? `<p class="print-notes"><strong>ملاحظات:</strong> ${escapeHtml(s.notes)}</p>` : ''}
-        </div>
+        <div class="print-note">This report was issued by Saqr Lab information system. Reference ranges are general and may vary by method. Please consult the referring doctor for interpretation.</div>
+      </div>`;
+  }
 
-        <div class="print-footer">
-          <div class="print-sign">
-            <div>فني المعمل</div>
-            <div class="print-sign-line">التوقيع / الاسم</div>
-          </div>
-          <div class="print-sign">
-            <div>مراجعة واعتماد</div>
-            <div class="print-sign-line">د. عصام صقر</div>
-          </div>
-        </div>
+  function updateLocalReport(report) {
+    if (!report) return;
+    const idx = (db.reports || []).findIndex(r => Number(r.id) === Number(report.id));
+    if (idx >= 0) db.reports[idx] = report;
+    else db.reports.unshift(report);
+  }
 
-        <div class="print-note">* هذا التقرير صادر من نظام صقر لاب لإدارة المختبرات. المعدلات المرجعية عامة وقد تختلف حسب الطريقة المستخدمة. يُرجى مراجعة الطبيب المختص لتفسير النتائج.</div>
-      </div>
-    `;
-    window.print();
+  async function printReport(id) {
+    try {
+      const res = await apiCall('/api/reports/' + encodeURIComponent(id) + '/print', { method: 'POST', body: {} });
+      updateLocalReport(res.report);
+      lastRevision = res.revision;
+      renderAll();
+      const html = await buildReportHtml(printableReport(res.report), res.report);
+      $('printArea').innerHTML = html;
+      window.print();
+      toast('تم تسجيل الطباعة. رقم التقرير: ' + res.report.report_number);
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  let previewReportId = null;
+  async function openReportPreview(id) {
+    const report = (db.reports || []).find(r => Number(r.id) === Number(id));
+    if (!report) { toast('لم يتم العثور على التقرير.', 'error'); return; }
+    previewReportId = report.id;
+    const html = await buildReportHtml(printableReport(report), report);
+    $('reportPreviewBody').innerHTML = html;
+    $('reportModalSub').textContent = report.report_number + ' — ' + report.status;
+    $('reportModal').classList.add('show');
+    $('reportModal').setAttribute('aria-hidden', 'false');
+  }
+  function closeReportPreview() {
+    $('reportModal').classList.remove('show');
+    $('reportModal').setAttribute('aria-hidden', 'true');
+    previewReportId = null;
+  }
+
+  function downloadFile(content, filename, type) {
+    const blob = new Blob([content], { type: type || 'text/plain;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function reportRowsForExport(report) {
+    const rows = [];
+    (report.tests || []).forEach(t => {
+      (t.results || []).forEach(r => {
+        rows.push([
+          report.report_number, report.patient, report.file_number, report.doctor_name,
+          report.date, report.first_printed_at || '', t.name, t.code,
+          r.name, r.value, r.unit, r.ref, r.flag || ''
+        ]);
+      });
+    });
+    return rows;
+  }
+
+  function csvFromRows(header, rows) {
+    const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    return '\uFEFF' + [header.map(esc).join(',')].concat(rows.map(r => r.map(esc).join(','))).join('\r\n');
+  }
+
+  async function exportReportExcel(id) {
+    try {
+      const res = await apiCall('/api/reports/' + encodeURIComponent(id));
+      const report = res.report;
+      const header = ['Report No','Patient','File No','Doctor','Date','Delivery Date','Test','Code','Parameter','Result','Unit','Reference','Flag'];
+      downloadFile(csvFromRows(header, reportRowsForExport(report)), report.report_number + '.csv', 'text/csv;charset=utf-8;');
+      toast('تم تصدير التقرير إلى Excel (CSV).');
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  async function exportReportWord(id) {
+    try {
+      const res = await apiCall('/api/reports/' + encodeURIComponent(id));
+      const report = res.report;
+      const printable = printableReport(report);
+      const html = await buildReportHtml(printable, report);
+      const doc = `<!doctype html><html dir="ltr"><head><meta charset="utf-8"><title>${escapeHtml(report.report_number)}</title>
+        <style>body{font-family:Arial}table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:6px;text-align:left}</style></head>
+        <body>${html.replace(/<img[^>]+>/g, '[QR code available in the printed report]')}</body></html>`;
+      downloadFile(doc, report.report_number + '.doc', 'application/msword;charset=utf-8;');
+      toast('تم تصدير التقرير إلى Word.');
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  async function exportPrintLogs() {
+    try {
+      const res = await apiCall('/api/admin/print-logs');
+      const header = ['Log ID','Report ID','Report No','Printed At','User ID','Username','User Name'];
+      const rows = (res.logs || []).map(l => [l.id, l.report_id, l.report_number, l.printed_at, l.user_id || '', l.username || '', l.user_name || '']);
+      downloadFile(csvFromRows(header, rows), 'saqr-lab-print-logs-' + todayISO() + '.csv', 'text/csv;charset=utf-8;');
+      toast('تم تصدير سجل الطباعة.');
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  function exportFilteredReports() {
+    const header = ['Report No','Patient','File No','Doctor','Status','Print Count','Delivery Date','Tests'];
+    const rows = adminFilteredReports.map(r => [
+      r.report_number, r.patient, r.file_number, r.doctor_name, r.status,
+      r.print_count, r.delivery_date || '', (r.tests || []).map(t => t.name).join(' | ')
+    ]);
+    downloadFile(csvFromRows(header, rows), 'saqr-lab-reports-filtered-' + todayISO() + '.csv', 'text/csv;charset=utf-8;');
+    toast('تم تصدير التقارير المفلترة.');
   }
 
   function exportInvoicesCSV() {
@@ -1484,8 +1660,9 @@
       const res = await apiCall('/api/admin/import', { method: 'POST', body: { samples: samples } });
       const state = res.state || null;
       if (state) {
-        db = { meta: state.meta || {}, samples: state.samples || [] };
+        db = { meta: state.meta || {}, samples: state.samples || [], reports: [], catalog: [], doctors: [] };
         lastRevision = state.revision;
+        try { await fetchExtras(); } catch (e) { /* ignore */ }
       }
       renderAll();
       showFormMsg('backupMsg', 'تمت استعادة ' + (res.inserted || 0) + ' عينة من النسخة الاحتياطية بنجاح.', 'success');
@@ -1503,8 +1680,9 @@
     if (!confirm('هل أنت متأكد من إعادة ضبط البيانات التجريبية؟ سيتم حذف العينات الحالية على السيرفر واستبدالها بالبيانات التجريبية.')) return;
     try {
       const state = await apiCall('/api/admin/reset', { method: 'POST' });
-      db = { meta: state.meta || {}, samples: state.samples || [] };
+      db = { meta: state.meta || {}, samples: state.samples || [], reports: [], catalog: [], doctors: [] };
       lastRevision = state.revision;
+      try { await fetchExtras(); } catch (e) { /* ignore */ }
       setSyncStatus(true);
       renderAll();
       showFormMsg('backupMsg', 'تمت إعادة ضبط البيانات التجريبية بنجاح.', 'success');
@@ -1513,6 +1691,267 @@
       showFormMsg('backupMsg', e.message, 'error');
       toast(e.message, 'error');
     }
+  }
+
+  // -------------------- V3: PATIENT SEARCH / ADMIN / EXPORTS --------------------
+  function fillDoctorLists() {
+    const dl = $('doctorList');
+    if (dl) dl.innerHTML = (db.doctors || []).map(d => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.specialty || '')}</option>`).join('');
+    const chips = $('doctorListAdmin');
+    if (chips && currentUser && currentUser.role === 'admin') {
+      chips.innerHTML = (db.doctors || []).map(d => `<span class="doctor-chip">${escapeHtml(d.name)}${d.specialty ? ` <small>${escapeHtml(d.specialty)}</small>` : ''}</span>`).join('') || '<span class="muted-text">لا يوجد أطباء مسجلون.</span>';
+    }
+  }
+
+  function renderAdminCatalog() {
+    const tbody = $('adminCatalogBody');
+    if (!tbody) return;
+    if (!currentUser || currentUser.role !== 'admin') { tbody.innerHTML = ''; return; }
+    const qv = ($('adminCatalogSearch') ? $('adminCatalogSearch').value : '').trim().toLowerCase();
+    let rows = getAllCatalog().slice();
+    if (qv) rows = rows.filter(t => (t.code + ' ' + t.name + ' ' + t.group).toLowerCase().includes(qv));
+    tbody.innerHTML = rows.slice(0, 60).map(t => `
+      <tr>
+        <td><span class="cell-id" style="direction:ltr;">${escapeHtml(t.code)}</span></td>
+        <td>${escapeHtml(t.name)}</td>
+        <td>${escapeHtml(t.group || '—')}</td>
+        <td class="money-cell">${Number(t.price || 0).toLocaleString('ar-EG')}</td>
+        <td><span class="count-pill">${(t.parameters || []).length}</span></td>
+        <td><button class="action-link" data-action="edit-catalog" data-code="${escapeHtml(t.code)}">تعديل</button></td>
+      </tr>`).join('') || `<tr><td colspan="6" class="empty-row">لا توجد نتائج.</td></tr>`;
+  }
+
+  function openCatalogEditor(code) {
+    const t = getTestByCode(code);
+    if (!t) return;
+    const body = `
+      <div class="admin-form-grid">
+        <div class="field"><label class="label" for="catName">اسم التحليل</label><input class="input" id="catName" value="${escapeHtml(t.name)}" /></div>
+        <div class="field"><label class="label" for="catGroup">القسم</label><input class="input" id="catGroup" value="${escapeHtml(t.group || '')}" /></div>
+        <div class="field"><label class="label" for="catPrice">السعر (ج.م)</label><input class="input" id="catPrice" type="number" min="0" step="1" value="${Number(t.price || 0)}" /></div>
+        <div class="field"><label class="label" for="catSampleType">نوع العينة</label><input class="input" id="catSampleType" value="${escapeHtml(t.sampleType || '')}" /></div>
+        <div class="field field-full"><label class="label" for="catParams">المكونات والمعدلات الطبيعية (JSON)</label>
+          <textarea class="input input-textarea" id="catParams" rows="12" dir="ltr" style="text-align:left;font-family:monospace;font-size:12px;">${escapeHtml(JSON.stringify(t.parameters || [], null, 2))}</textarea>
+          <div class="field-hint">كل مكون: { key, name, unit, ref, low, high, type: "number"|"text"|"select", options: [] }</div>
+        </div>
+      </div>
+      <div id="catalogEditorMsg" class="form-msg" aria-live="polite"></div>
+      <div style="display:flex;gap:10px;margin-top:14px;">
+        <button class="btn-primary" type="button" id="saveCatalogBtn">حفظ في قاعدة البيانات</button>
+        <button class="btn-ghost" type="button" id="cancelCatalogBtn">إلغاء</button>
+      </div>`;
+    openInfoModal('تعديل التحليل: ' + t.code, 'تُطبق التعديلات على جميع المستخدمين فورًا.', body, true);
+    setTimeout(() => {
+      $('cancelCatalogBtn').addEventListener('click', closeInfoModal);
+      $('saveCatalogBtn').addEventListener('click', async () => {
+        const msg = $('catalogEditorMsg');
+        let parameters;
+        try { parameters = JSON.parse($('catParams').value); }
+        catch (e) { msg.textContent = 'صيغة JSON غير صحيحة.'; msg.className = 'form-msg show error'; return; }
+        const payload = {
+          code: t.code,
+          name: $('catName').value.trim(),
+          group: $('catGroup').value.trim(),
+          price: Number($('catPrice').value) || 0,
+          sampleType: $('catSampleType').value.trim(),
+          tat: t.tat || '',
+          parameters
+        };
+        try {
+          const res = await apiCall('/api/admin/catalog', { method: 'POST', body: payload });
+          const idx = db.catalog.findIndex(x => x.code === t.code);
+          if (idx >= 0) db.catalog[idx] = Object.assign({}, db.catalog[idx], res.test);
+          else db.catalog.push(res.test);
+          closeInfoModal();
+          renderAll();
+          showFormMsg('catalogMsg', 'تم حفظ التحليل ' + t.code + ' بنجاح.', 'success');
+          toast('تم تحديث دليل التحاليل.');
+        } catch (e) {
+          msg.textContent = e.message; msg.className = 'form-msg show error';
+        }
+      });
+    }, 0);
+  }
+
+  let adminReportsRequest = 0;
+  let adminReportsTimer = null;
+  async function renderAdminReports() {
+    const tbody = $('adminReportsBody');
+    if (!tbody) return;
+    if (!currentUser || currentUser.role !== 'admin') { tbody.innerHTML = ''; return; }
+    const params = new URLSearchParams();
+    const map = {
+      dateFrom: 'rfDateFrom', dateTo: 'rfDateTo', doctor: 'rfDoctor', status: 'rfStatus',
+      printCountOp: 'rfPrintOp', printCount: 'rfPrintCount', sort: 'rfSort', q: 'rfQuery'
+    };
+    Object.keys(map).forEach(key => {
+      const el = $(map[key]);
+      if (el && el.value) params.set(key, el.value);
+    });
+    const requestId = ++adminReportsRequest;
+    try {
+      const res = await apiCall('/api/admin/reports?' + params.toString());
+      if (requestId !== adminReportsRequest) return;
+      adminFilteredReports = res.reports || [];
+      tbody.innerHTML = adminFilteredReports.map(r => `
+        <tr>
+          <td><span class="cell-id">${escapeHtml(r.report_number)}</span></td>
+          <td>${escapeHtml(r.patient)}<div class="sub-cell">${escapeHtml(r.file_number || '')}</div></td>
+          <td>${escapeHtml(r.doctor_name || '—')}</td>
+          <td>${reportStatusBadge(r.status)}</td>
+          <td><span class="count-pill">${Number(r.print_count) || 0}</span></td>
+          <td class="time-cell">${escapeHtml(formatDeliveryDate(r.first_printed_at))}</td>
+          <td><button class="action-link" data-action="report-details" data-id="${r.id}">التفاصيل</button></td>
+        </tr>`).join('') || `<tr><td colspan="7" class="empty-row">لا توجد تقارير مطابقة.</td></tr>`;
+      $('adminReportsCount').innerHTML = `عدد التقارير المفلترة: <strong>${adminFilteredReports.length}</strong>`;
+    } catch (e) {
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-row">${escapeHtml(e.message)}</td></tr>`;
+    }
+  }
+
+  function auditLabel(action) {
+    const map = {
+      report_created: 'إنشاء التقرير', report_updated: 'تعديل بيانات التقرير',
+      report_printed: 'طباعة التقرير', status_changed: 'تغيير الحالة'
+    };
+    return map[action] || action;
+  }
+
+  function compareSnapshot(snapshot, current) {
+    if (!snapshot) return '<p class="muted-text">لا توجد نسخة أصلية (لم تتم الطباعة بعد).</p>';
+    const fields = ['patient', 'doctor_name', 'date', 'notes'];
+    return `<table class="data-table mini-table"><thead><tr><th>الحقل</th><th>النسخة الأصلية</th><th>الحالية</th></tr></thead><tbody>${fields.map(f => {
+      const a = snapshot[f] == null ? '—' : String(snapshot[f]);
+      const b = current[f] == null ? '—' : String(current[f]);
+      return `<tr class="${a !== b ? 'row-high' : ''}"><td>${escapeHtml(f)}</td><td>${escapeHtml(a)}</td><td>${escapeHtml(b)}</td></tr>`;
+    }).join('')}</tbody></table>`;
+  }
+
+  function openReportDetails(id) {
+    apiCall('/api/admin/reports/' + encodeURIComponent(id)).then(data => {
+      const r = data.report;
+      const statusButtons = ['Draft', 'Final', 'Delivered', 'Cancelled'].map(s =>
+        `<button class="btn-secondary btn-sm" type="button" data-action="set-status" data-id="${r.id}" data-status="${s}" ${r.status === s ? 'disabled' : ''}>${s}</button>`).join('');
+      const printRows = (data.printLogs || []).map(l => `
+        <tr><td>${escapeHtml(l.report_number)}</td><td>${escapeHtml(formatDeliveryDate(l.printed_at))}</td><td>${escapeHtml(l.username || '—')}</td><td>${escapeHtml(l.user_name || '—')}</td></tr>`).join('') || `<tr><td colspan="4" class="empty-row">لا توجد عمليات طباعة.</td></tr>`;
+      const auditRows = (data.auditLogs || []).map(a => `
+        <tr><td>${escapeHtml(auditLabel(a.action))}</td><td>${escapeHtml(a.username || '—')}</td><td>${escapeHtml(formatDeliveryDate(a.created_at))}</td><td>${escapeHtml(JSON.stringify(a.details || {}))}</td></tr>`).join('') || `<tr><td colspan="4" class="empty-row">لا توجد تعديلات.</td></tr>`;
+      const body = `
+        <div class="sample-summary compact">
+          <div class="sample-summary-grid">
+            <div class="ss-item"><span class="ss-k">Report No</span><span class="ss-v">${escapeHtml(r.report_number)}</span></div>
+            <div class="ss-item"><span class="ss-k">Patient</span><span class="ss-v">${escapeHtml(r.patient)}</span></div>
+            <div class="ss-item"><span class="ss-k">Doctor</span><span class="ss-v">${escapeHtml(r.doctor_name || '—')}</span></div>
+            <div class="ss-item"><span class="ss-k">Status</span><span class="ss-v">${reportStatusBadge(r.status)}</span></div>
+          </div>
+        </div>
+        <div class="detail-actions">${statusButtons}</div>
+        <h4 class="detail-heading">Print History (${(data.printLogs || []).length})</h4>
+        <div class="table-wrap"><table class="data-table mini-table"><thead><tr><th>Report</th><th>Timestamp</th><th>User ID</th><th>User</th></tr></thead><tbody>${printRows}</tbody></table></div>
+        <h4 class="detail-heading">Audit Log</h4>
+        <div class="table-wrap"><table class="data-table mini-table"><thead><tr><th>Action</th><th>User</th><th>Time</th><th>Details</th></tr></thead><tbody>${auditRows}</tbody></table></div>
+        <h4 class="detail-heading">Snapshot vs Current</h4>
+        ${compareSnapshot(data.snapshot, r)}
+        <div class="detail-actions">
+          <button class="btn-secondary btn-sm" type="button" data-action="preview-report" data-id="${r.id}">معاينة التقرير</button>
+          <button class="btn-secondary btn-sm" type="button" data-action="export-excel" data-id="${r.id}">Excel</button>
+        </div>`;
+      openInfoModal('تفاصيل التقرير — ' + r.report_number, 'سجلات الطباعة والتعديلات متاحة للأدمن فقط.', body, true);
+    }).catch(e => toast(e.message, 'error'));
+  }
+
+  async function setReportStatusAdmin(id, status) {
+    try {
+      const res = await apiCall('/api/admin/reports/' + encodeURIComponent(id) + '/status', { method: 'POST', body: { status } });
+      updateLocalReport(res.report);
+      toast('تم تحديث حالة التقرير إلى ' + status + '.');
+      closeInfoModal();
+      renderAll();
+      if ($('page-settings').classList.contains('active')) renderAdminReports();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  function bindPatientSearch() {
+    const input = $('pName');
+    const box = $('patientSuggestions');
+    if (!input || !box) return;
+    input.addEventListener('input', () => {
+      clearTimeout(patientSearchTimer);
+      const q = input.value.trim();
+      if (q.length < 2) { box.innerHTML = ''; box.classList.remove('show'); return; }
+      patientSearchTimer = setTimeout(async () => {
+        try {
+          const res = await apiCall('/api/patients/search?q=' + encodeURIComponent(q));
+          const items = res.patients || [];
+          if (items.length === 0) { box.innerHTML = ''; box.classList.remove('show'); return; }
+          box.innerHTML = items.map(p => `
+            <button type="button" class="patient-suggestion" data-patient="${escapeHtml(JSON.stringify(p))}">
+              <span class="sr-name">${escapeHtml(p.patient)}</span>
+              <span class="sr-meta">${escapeHtml(p.file_number || '—')} • ${escapeHtml(p.phone || '—')} • ${escapeHtml(p.report_number || '')}</span>
+            </button>`).join('');
+          box.classList.add('show');
+        } catch (e) { box.classList.remove('show'); }
+      }, 220);
+    });
+    box.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-patient]');
+      if (!btn) return;
+      try { applyPatientSuggestion(JSON.parse(btn.getAttribute('data-patient'))); } catch (err) { /* ignore */ }
+      box.classList.remove('show');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.patient-search-field')) box.classList.remove('show');
+    });
+  }
+
+  function applyPatientSuggestion(p) {
+    if (!p) return;
+    $('pName').value = p.patient || '';
+    $('pPhone').value = p.phone || '';
+    $('pAge').value = p.age == null ? '' : p.age;
+    $('pGender').value = p.gender === 'أنثى' ? 'أنثى' : 'ذكر';
+    $('pFile').value = p.file_number || '';
+    if (p.doctor_name) $('pDoctor').value = p.doctor_name;
+    toast('تم تحميل بيانات المريض: ' + p.patient);
+  }
+
+  function addTestRow(code, price) {
+    const container = $('extraTests');
+    if (!container) return;
+    const row = document.createElement('div');
+    row.className = 'extra-test-row';
+    row.innerHTML = `
+      <select class="input extra-test-code" aria-label="تحليل إضافي"></select>
+      <input class="input extra-test-price" type="number" min="0" step="1" placeholder="السعر" value="${Number(price) || 0}" />
+      <button class="btn-ghost btn-sm" type="button" data-action="remove-test">×</button>`;
+    container.appendChild(row);
+    fillTestSelect(row.querySelector('.extra-test-code'), 'اختر تحليلًا إضافيًا...');
+    if (code) row.querySelector('.extra-test-code').value = code;
+    row.querySelector('.extra-test-code').addEventListener('change', (e) => {
+      const t = getTestByCode(e.target.value);
+      if (t) row.querySelector('.extra-test-price').value = t.price;
+    });
+  }
+
+  function clearExtraTests() {
+    const container = $('extraTests');
+    if (container) container.innerHTML = '';
+  }
+
+  function collectFormTests() {
+    const tests = [];
+    const first = $('pTest') ? $('pTest').value : '';
+    if (first) {
+      const t = getTestByCode(first);
+      tests.push({ code: first, name: t ? t.name : first, price: Number($('pPrice').value) || (t ? t.price : 0) });
+    }
+    qa('.extra-test-row').forEach(row => {
+      const code = row.querySelector('.extra-test-code').value;
+      if (!code) return;
+      const t = getTestByCode(code);
+      tests.push({ code, name: t ? t.name : code, price: Number(row.querySelector('.extra-test-price').value) || (t ? t.price : 0) });
+    });
+    return tests;
   }
 
   // -------------------- EVENTS --------------------
@@ -1548,8 +1987,9 @@
       currentUser = res.user;
       try {
         const state = await fetchState();
-        db = { meta: state.meta || {}, samples: state.samples || [] };
+        db = { meta: state.meta || {}, samples: state.samples || [], reports: [], catalog: [], doctors: [] };
         lastRevision = state.revision;
+        await fetchExtras();
       } catch (ex) {
         err.textContent = ex.message;
         err.classList.add('show');
@@ -1627,6 +2067,13 @@
       const code = actionBtn.getAttribute('data-code');
       if (action === 'change-password') openPasswordModal(actionBtn.getAttribute('data-user'), actionBtn.getAttribute('data-name'));
       else if (action === 'print-report') printReport(id);
+      else if (action === 'preview-report') { closeInfoModal(); openReportPreview(id); }
+      else if (action === 'report-details') openReportDetails(id);
+      else if (action === 'export-word') exportReportWord(id);
+      else if (action === 'export-excel') exportReportExcel(id);
+      else if (action === 'edit-catalog') openCatalogEditor(code);
+      else if (action === 'set-status') setReportStatusAdmin(id, actionBtn.getAttribute('data-status'));
+      else if (action === 'remove-test') actionBtn.closest('.extra-test-row').remove();
       else if (action === 'view-sample') viewSample(id);
       else if (action === 'edit-result') openEditResult(id);
       else if (action === 'view-test') viewTestDefinition(code);
@@ -1638,38 +2085,33 @@
       clearFormMsg('patientFormMsg');
       const name = $('pName').value.trim();
       const phone = $('pPhone').value.trim();
+      const fileNumber = $('pFile') ? $('pFile').value.trim() : '';
       const age = $('pAge').value ? parseInt($('pAge').value, 10) : null;
       const gender = $('pGender').value;
-      const testCode = $('pTest').value;
-      const priceInput = $('pPrice').value;
+      const doctorName = $('pDoctor') ? $('pDoctor').value.trim() : '';
       const notes = $('pNotes').value.trim();
+      const tests = collectFormTests();
       if (!name) { showFormMsg('patientFormMsg', 'يرجى إدخال اسم المريض.', 'error'); return; }
-      if (!testCode) { showFormMsg('patientFormMsg', 'يرجى اختيار نوع التحليل.', 'error'); return; }
-      const t = getTestByCode(testCode);
-      const testName = t ? t.name : testCode;
-      const price = priceInput !== '' ? Number(priceInput) : (t ? t.price : 0);
+      if (tests.length === 0) { showFormMsg('patientFormMsg', 'يرجى اختيار تحليل واحد على الأقل.', 'error'); return; }
       const submitBtn = $('patientForm').querySelector('button[type="submit"]');
       if (submitBtn) submitBtn.disabled = true;
       try {
-        const res = await apiCall('/api/samples', { method: 'POST', body: {
-          patient: name, phone: phone, age: age, gender: gender,
-          testCode: t ? t.code : 'CUSTOM',
-          test: testName,
-          status: 'pending',
+        const res = await apiCall('/api/reports', { method: 'POST', body: {
+          patient: name, phone: phone, fileNumber, age, gender, doctorName,
           time: nowTimeISO(),
           date: todayISO(),
-          price: price,
-          results: t ? buildResultsForSample(t.code, {}, gender) : [],
-          resultText: '',
-          notes: notes
+          notes,
+          tests
         } });
-        db.samples.unshift(res.sample);
+        updateLocalReport(res.report);
+        (res.samples || []).forEach(s => db.samples.unshift(s));
         lastRevision = res.revision;
         $('patientForm').reset();
         $('pGender').value = 'ذكر';
+        clearExtraTests();
         renderAll();
-        showFormMsg('patientFormMsg', `تم تسجيل المريض بنجاح. رقم العينة: ${res.sample.id}`, 'success');
-        toast('تم تسجيل المريض: ' + res.sample.id);
+        showFormMsg('patientFormMsg', `تم إنشاء التقرير ${res.report.report_number} بـ ${tests.length} تحليل.`, 'success');
+        toast('تم إنشاء التقرير: ' + res.report.report_number);
       } catch (err) {
         showFormMsg('patientFormMsg', err.message, 'error');
       } finally {
@@ -1724,6 +2166,37 @@
     const cg = $('catalogGroup');
     if (cg) cg.addEventListener('change', renderCatalogPage);
 
+    // V3 bindings
+    bindPatientSearch();
+    if ($('addTestBtn')) $('addTestBtn').addEventListener('click', () => addTestRow());
+    if ($('addDoctorBtn')) $('addDoctorBtn').addEventListener('click', async () => {
+      const name = $('doctorNameAdmin').value.trim();
+      if (!name) { showFormMsg('doctorMsg', 'يرجى إدخال اسم الطبيب.', 'error'); return; }
+      try {
+        await apiCall('/api/admin/doctors', { method: 'POST', body: { name, specialty: $('doctorSpecialtyAdmin').value.trim() } });
+        const docs = await apiCall('/api/doctors');
+        db.doctors = docs.doctors || [];
+        $('doctorNameAdmin').value = ''; $('doctorSpecialtyAdmin').value = '';
+        fillDoctorLists();
+        showFormMsg('doctorMsg', 'تمت إضافة الطبيب.', 'success');
+      } catch (e) { showFormMsg('doctorMsg', e.message, 'error'); }
+    });
+    if ($('adminCatalogSearch')) $('adminCatalogSearch').addEventListener('input', renderAdminCatalog);
+    ['rfDateFrom', 'rfDateTo', 'rfDoctor', 'rfStatus', 'rfPrintOp', 'rfPrintCount', 'rfSort', 'rfQuery'].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('input', () => { clearTimeout(adminReportsTimer); adminReportsTimer = setTimeout(renderAdminReports, 250); });
+      el.addEventListener('change', renderAdminReports);
+    });
+    if ($('exportPrintLogsBtn')) $('exportPrintLogsBtn').addEventListener('click', exportPrintLogs);
+    if ($('exportFilteredReportsBtn')) $('exportFilteredReportsBtn').addEventListener('click', exportFilteredReports);
+    if ($('closeReportModal')) $('closeReportModal').addEventListener('click', closeReportPreview);
+    if ($('closeReportModalBtn')) $('closeReportModalBtn').addEventListener('click', closeReportPreview);
+    if ($('reportModal')) $('reportModal').addEventListener('click', (e) => { if (e.target === $('reportModal')) closeReportPreview(); });
+    if ($('previewPrintBtn')) $('previewPrintBtn').addEventListener('click', () => { if (previewReportId) { closeReportPreview(); printReport(previewReportId); } });
+    if ($('previewExportWordBtn')) $('previewExportWordBtn').addEventListener('click', () => { if (previewReportId) exportReportWord(previewReportId); });
+    if ($('previewExportExcelBtn')) $('previewExportExcelBtn').addEventListener('click', () => { if (previewReportId) exportReportExcel(previewReportId); });
+
     // invoices / backup
     $('exportInvoicesBtn').addEventListener('click', exportInvoicesCSV);
     $('backupNowBtn').addEventListener('click', backupNow);
@@ -1771,6 +2244,7 @@
         lastRevision = res.revision;
         db.samples = res.samples || [];
         if (res.meta) db.meta = Object.assign({}, db.meta, res.meta);
+        try { await fetchExtras(); } catch (e) { /* keep previous extras */ }
         renderAll();
       }
     } catch (e) {
@@ -1793,8 +2267,9 @@
       }
       currentUser = me.user;
       const state = await fetchState();
-      db = { meta: state.meta || {}, samples: state.samples || [] };
+      db = { meta: state.meta || {}, samples: state.samples || [], reports: [], catalog: [], doctors: [] };
       lastRevision = state.revision;
+      await fetchExtras();
       showApp();
       hydrateHeader();
       applyRolePermissions();
