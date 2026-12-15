@@ -1379,12 +1379,22 @@
         closeInfoModal();
         renderAll();
         toast('تم حفظ نتيجة العينة ' + s.id + ' بنجاح.');
+        const abnormal = newResults.filter(r => r.flag === 'H' || r.flag === 'L');
+        if (abnormal.length > 0) {
+          toast('تنبيه: ' + abnormal.length + ' نتيجة خارج المعدل الطبيعي — راجع التقرير.', 'warn');
+        }
         if (doPrint) {
           if (s.status !== 'done') {
             toast('تم الحفظ. لا يمكن الطباعة قبل اكتمال الحالة.', 'warn');
+          } else if (!s.reportId) {
+            toast('تم الحفظ. لا يمكن طباعة تقرير لهذه العينة.', 'warn');
           } else {
-            if (s.reportId) setTimeout(() => printReport(s.reportId), 250);
-            else toast('تم الحفظ. لا يمكن طباعة تقرير لهذه العينة.', 'warn');
+            const linked = (db.reports || []).find(r => Number(r.id) === Number(s.reportId));
+            if (!linked || !['Final', 'Delivered'].includes(linked.status)) {
+              toast('التقرير بانتظار اعتماد الأدمن (Final) قبل الطباعة.', 'warn');
+            } else {
+              setTimeout(() => printReport(s.reportId), 250);
+            }
           }
         }
       }
@@ -1748,6 +1758,11 @@
         let parameters;
         try { parameters = JSON.parse($('catParams').value); }
         catch (e) { msg.textContent = 'صيغة JSON غير صحيحة.'; msg.className = 'form-msg show error'; return; }
+        if (!Array.isArray(parameters)) {
+          msg.textContent = 'يجب أن تكون المكونات مصفوفة JSON: [ ... ].';
+          msg.className = 'form-msg show error';
+          return;
+        }
         const payload = {
           code: t.code,
           name: $('catName').value.trim(),

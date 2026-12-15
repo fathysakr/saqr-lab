@@ -274,10 +274,16 @@ function searchPatientRecords(samples, reports) {
         age: s.age == null ? (report ? report.age : null) : s.age,
         gender: s.gender || (report ? report.gender : ''),
         file_number: s.fileNumber || (report ? report.file_number : ''),
+        doctor_name: (report && report.doctor_name) || s.doctor_name || '',
         last_date: date,
         report_number: report ? report.report_number : '',
         sample_id: s.id
       });
+    } else if (report) {
+      if (report.doctor_name && !prev.doctor_name) prev.doctor_name = report.doctor_name;
+      if (report.report_number && !prev.report_number) prev.report_number = report.report_number;
+      if (report.age != null && prev.age == null) prev.age = report.age;
+      if (report.gender && !prev.gender) prev.gender = report.gender;
     }
   };
   (Array.isArray(samples) ? samples : []).forEach(s => add(s, null));
@@ -784,7 +790,7 @@ class JsonStore {
   async searchPatients(query) {
     const reports = await this.getReports();
     return searchPatientRecords(this.allSamples(), reports)
-      .filter(p => matchesQuery([p.patient, p.phone, p.file_number, p.report_number].join(' '), query))
+      .filter(p => matchesQuery([p.patient, p.phone, p.file_number, p.report_number, p.doctor_name].join(' '), query))
       .slice(0, 20);
   }
 
@@ -1399,6 +1405,8 @@ class PgStore {
 
   async recordPrint(id, user) {
     const client = await this.pool.connect();
+    let printedAtISO = null;
+    let firstPrint = false;
     try {
       await client.query('BEGIN');
       const rr = await client.query('SELECT * FROM reports WHERE id = $1 FOR UPDATE', [Number(id)]);
@@ -1411,6 +1419,8 @@ class PgStore {
         throw err;
       }
       const printedAt = new Date().toISOString();
+      printedAtISO = printedAt;
+      firstPrint = !report.first_printed_at;
       const first = report.first_printed_at || printedAt;
       const newStatus = report.status === 'Final' ? 'Delivered' : report.status;
       await client.query(
@@ -1436,14 +1446,14 @@ class PgStore {
       await this.pool.query('UPDATE reports SET snapshot = $1::jsonb WHERE id = $2 AND snapshot IS NULL',
         [JSON.stringify(buildSnapshot(full, full.tests)), Number(id)]);
     }
-    await this.addAudit(id, user, 'report_printed', { printed_at: new Date().toISOString() });
+    await this.addAudit(id, user, 'report_printed', { printed_at: printedAtISO || new Date().toISOString(), first_print: firstPrint });
     const revision = await this.bumpRevision();
     const finalReport = await this.getReport(id);
     return {
       report: finalReport,
       revision,
       print: {
-        printed_at: new Date().toISOString(),
+        printed_at: printedAtISO || new Date().toISOString(),
         first_printed_at: finalReport ? finalReport.first_printed_at : null,
         print_count: finalReport ? finalReport.print_count : 0
       }
@@ -1505,7 +1515,7 @@ class PgStore {
       this.getReports()
     ]);
     return searchPatientRecords(samples, reports)
-      .filter(p => matchesQuery([p.patient, p.phone, p.file_number, p.report_number].join(' '), query))
+      .filter(p => matchesQuery([p.patient, p.phone, p.file_number, p.report_number, p.doctor_name].join(' '), query))
       .slice(0, 20);
   }
 
