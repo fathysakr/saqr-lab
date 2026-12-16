@@ -264,26 +264,33 @@ function matchesQuery(haystack, query) {
 function searchPatientRecords(samples, reports) {
   const byKey = new Map();
   const add = (s, report) => {
-    const key = normalizeText(s.patient) + '|' + normalizeText(s.phone) + '|' + normalizeText(s.fileNumber);
+    const fileNo = String((s && s.fileNumber) || (report && report.file_number) || '').trim();
+    // Prefer file number as stable identity. Fallback only when no file number exists.
+    const key = fileNo
+      ? 'F:' + normalizeText(fileNo)
+      : 'P:' + normalizeText(s && s.patient) + '|' + normalizeText(s && s.phone) + '|' + normalizeText(s && s.gender);
     const prev = byKey.get(key);
-    const date = String(s.date || report.date || '');
+    const date = String((s && s.date) || (report && report.date) || '');
     if (!prev || date > prev.last_date) {
       byKey.set(key, {
-        patient: s.patient || (report && report.patient) || '',
-        phone: s.phone || (report && report.phone) || '',
-        age: s.age == null ? (report ? report.age : null) : s.age,
-        gender: s.gender || (report ? report.gender : ''),
-        file_number: s.fileNumber || (report ? report.file_number : ''),
-        doctor_name: (report && report.doctor_name) || s.doctor_name || '',
+        patient: (s && s.patient) || (report && report.patient) || (prev ? prev.patient : ''),
+        phone: (s && s.phone) || (report && report.phone) || (prev ? prev.phone : ''),
+        age: (s && s.age) != null ? s.age : (report && report.age != null ? report.age : (prev ? prev.age : null)),
+        gender: (s && s.gender) || (report && report.gender) || (prev ? prev.gender : ''),
+        file_number: fileNo || (prev ? prev.file_number : ''),
+        doctor_name: (report && report.doctor_name) || (s && s.doctor_name) || (prev ? prev.doctor_name : ''),
         last_date: date,
-        report_number: report ? report.report_number : '',
-        sample_id: s.id
+        report_number: (report ? report.report_number : '') || (prev ? prev.report_number : ''),
+        sample_id: (s && s.id) || (prev ? prev.sample_id : '')
       });
-    } else if (report) {
-      if (report.doctor_name && !prev.doctor_name) prev.doctor_name = report.doctor_name;
-      if (report.report_number && !prev.report_number) prev.report_number = report.report_number;
-      if (report.age != null && prev.age == null) prev.age = report.age;
-      if (report.gender && !prev.gender) prev.gender = report.gender;
+    } else {
+      if (fileNo && !prev.file_number) prev.file_number = fileNo;
+      if (report && report.doctor_name) prev.doctor_name = report.doctor_name;
+      if (report && report.report_number) prev.report_number = report.report_number;
+      if (report && report.age != null && prev.age == null) prev.age = report.age;
+      if (report && report.gender && !prev.gender) prev.gender = report.gender;
+      if (s && s.phone && !prev.phone) prev.phone = s.phone;
+      if (s && s.patient && !prev.patient) prev.patient = s.patient;
     }
   };
   (Array.isArray(samples) ? samples : []).forEach(s => add(s, null));
@@ -295,6 +302,9 @@ function searchPatientRecords(samples, reports) {
         fileNumber: r.file_number, date: r.date
       }, r);
     });
+    if (!r.tests || r.tests.length === 0) {
+      add({ patient: r.patient, phone: r.phone, age: r.age, gender: r.gender, fileNumber: r.file_number, date: r.date, id: '' }, r);
+    }
   });
   return Array.from(byKey.values()).sort((a, b) => String(b.last_date).localeCompare(String(a.last_date)));
 }
@@ -649,7 +659,15 @@ class JsonStore {
   async createReport(input, user) {
     const number = this.nextReportNumber();
     const data = normalizeReportInput(input, null);
-    const fileNumber = data.fileNumber || ('PT-' + String(reportSeqFromNumber(number)).padStart(5, '0'));
+    let fileNumber = data.fileNumber;
+    if (!fileNumber) {
+      const existing = searchPatientRecords(this.allSamples(), await this.getReports())
+        .find(p => normalizeText(p.patient) === normalizeText(data.patient)
+          && (!data.phone || !p.phone || normalizeText(p.phone) === normalizeText(data.phone))
+          && p.file_number);
+      fileNumber = existing ? existing.file_number : '';
+    }
+    if (!fileNumber) fileNumber = 'PT-' + String(reportSeqFromNumber(number)).padStart(5, '0');
     const report = {
       id: this.data.reports.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1,
       report_number: number,
@@ -1345,7 +1363,16 @@ class PgStore {
     if (testsIn.length === 0) throw new Error('يجب اختيار تحليل واحد على الأقل.');
     const number = await this.nextReportNumber();
     const data = normalizeReportInput(input, null);
-    const fileNumber = data.fileNumber || ('PT-' + String(reportSeqFromNumber(number)).padStart(5, '0'));
+    let fileNumber = data.fileNumber;
+    if (!fileNumber) {
+      const [samplesRes, reports] = await Promise.all([this.getSamples().then(x => x.samples), this.getReports()]);
+      const existing = searchPatientRecords(samplesRes, reports)
+        .find(p => normalizeText(p.patient) === normalizeText(data.patient)
+          && (!data.phone || !p.phone || normalizeText(p.phone) === normalizeText(data.phone))
+          && p.file_number);
+      fileNumber = existing ? existing.file_number : '';
+    }
+    if (!fileNumber) fileNumber = 'PT-' + String(reportSeqFromNumber(number)).padStart(5, '0');
     const rr = await this.pool.query(
       `INSERT INTO reports (report_number, patient, phone, age, gender, file_number, doctor_name, date, time, notes, status, created_by, updated_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Draft',$11,$11) RETURNING *`,

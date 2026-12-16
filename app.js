@@ -652,6 +652,7 @@
   let syncTimer = null;
   let adminFilteredReports = [];
   let patientSearchTimer = null;
+  let selectedExistingPatient = null;
   const DASH_PAGE_SIZE = 5;
 
   function getTodaySamples() {
@@ -1892,6 +1893,12 @@
     if (!input || !box) return;
     input.addEventListener('input', () => {
       clearTimeout(patientSearchTimer);
+      if (selectedExistingPatient) {
+        selectedExistingPatient = null;
+        const file = $('pFile');
+        if (file) { file.value = ''; file.readOnly = false; file.classList.remove('input-readonly'); }
+        renderExistingPatientBar();
+      }
       const q = input.value.trim();
       if (q.length < 2) { box.innerHTML = ''; box.classList.remove('show'); return; }
       patientSearchTimer = setTimeout(async () => {
@@ -1919,15 +1926,50 @@
     });
   }
 
+  function renderExistingPatientBar() {
+    const bar = $('existingPatientBar');
+    const msg = $('existingPatientMsg');
+    const fileHint = $('pFileHint');
+    const fileInput = $('pFile');
+    if (!bar || !msg) return;
+    if (selectedExistingPatient) {
+      const hasFile = !!selectedExistingPatient.file_number;
+      bar.style.display = '';
+      if (hasFile) {
+        msg.textContent = 'مريض سابق: ' + (selectedExistingPatient.patient || '') + ' — سيتم حفظ التحاليل الجديدة تحت نفس رقم الملف (' + selectedExistingPatient.file_number + ') مع تقرير جديد. يمكنك تغيير الطبيب وإضافة التحاليل.';
+        if (fileHint) fileHint.textContent = 'تم اختيار مريض سابق؛ رقم الملف ثابت ولا يتغير.';
+        if (fileInput) { fileInput.readOnly = true; fileInput.classList.add('input-readonly'); }
+      } else {
+        msg.textContent = 'مريض سابق: ' + (selectedExistingPatient.patient || '') + ' — سيتم إضافة التحاليل الجديدة كتقرير جديد لهذا المريض (وسيُستخدم/يُنشأ رقم ملف موحّد تلقائيًا).';
+        if (fileHint) fileHint.textContent = 'مريض سابق بدون رقم ملف مسجّل؛ سيتم توحيد رقم الملف تلقائيًا عند الحفظ.';
+        if (fileInput) { fileInput.readOnly = false; fileInput.classList.remove('input-readonly'); }
+      }
+    } else {
+      bar.style.display = 'none';
+      msg.textContent = '';
+      if (fileHint) fileHint.textContent = 'للمريض الجديد يُنشأ تلقائيًا. عند اختيار مريض سابق يتم الحفاظ على نفس رقم الملف.';
+      if (fileInput) { fileInput.readOnly = false; fileInput.classList.remove('input-readonly'); }
+    }
+  }
+
+  function clearSelectedPatient() {
+    selectedExistingPatient = null;
+    const file = $('pFile');
+    if (file) { file.value = ''; file.readOnly = false; file.classList.remove('input-readonly'); }
+    renderExistingPatientBar();
+  }
+
   function applyPatientSuggestion(p) {
     if (!p) return;
+    selectedExistingPatient = p;
     $('pName').value = p.patient || '';
     $('pPhone').value = p.phone || '';
     $('pAge').value = p.age == null ? '' : p.age;
     $('pGender').value = p.gender === 'أنثى' ? 'أنثى' : 'ذكر';
     $('pFile').value = p.file_number || '';
-    if (p.doctor_name) $('pDoctor').value = p.doctor_name;
-    toast('تم تحميل بيانات المريض: ' + p.patient);
+    $('pDoctor').value = p.doctor_name || '';
+    renderExistingPatientBar();
+    toast('تم تحميل بيانات المريض: ' + p.patient + ' (سيتم حفظ التحاليل الجديدة تحت نفس الملف)');
   }
 
   function addTestRow(code, price) {
@@ -2121,11 +2163,13 @@
         updateLocalReport(res.report);
         (res.samples || []).forEach(s => db.samples.unshift(s));
         lastRevision = res.revision;
+        const keptFile = (res.report && (res.report.file_number || res.report.fileNumber)) || fileNumber;
         $('patientForm').reset();
         $('pGender').value = 'ذكر';
         clearExtraTests();
+        clearSelectedPatient();
         renderAll();
-        showFormMsg('patientFormMsg', `تم إنشاء التقرير ${res.report.report_number} بـ ${tests.length} تحليل.`, 'success');
+        showFormMsg('patientFormMsg', `تم إنشاء التقرير ${res.report.report_number} بـ ${tests.length} تحليل${keptFile ? ' (رقم الملف: ' + keptFile + ')' : ''}.`, 'success');
         toast('تم إنشاء التقرير: ' + res.report.report_number);
       } catch (err) {
         showFormMsg('patientFormMsg', err.message, 'error');
@@ -2184,6 +2228,10 @@
     // V3 bindings
     bindPatientSearch();
     if ($('addTestBtn')) $('addTestBtn').addEventListener('click', () => addTestRow());
+    const clearSel = $('clearSelectedPatientBtn');
+    if (clearSel) clearSel.addEventListener('click', clearSelectedPatient);
+    const patientForm = $('patientForm');
+    if (patientForm) patientForm.addEventListener('reset', () => setTimeout(clearSelectedPatient, 0));
     if ($('addDoctorBtn')) $('addDoctorBtn').addEventListener('click', async () => {
       const name = $('doctorNameAdmin').value.trim();
       if (!name) { showFormMsg('doctorMsg', 'يرجى إدخال اسم الطبيب.', 'error'); return; }

@@ -351,6 +351,7 @@
                   <div class="field">
                     <label class="label" for="pFile">رقم الملف</label>
                     <input class="input" id="pFile" type="text" placeholder="اختياري — يُنشأ تلقائيًا" />
+                    <div class="field-hint" id="pFileHint">للمريض الجديد يُنشأ تلقائيًا. عند اختيار مريض سابق يتم الحفاظ على نفس رقم الملف.</div>
                   </div>
                   <div class="field">
                     <label class="label" for="pAge">العمر</label>
@@ -386,6 +387,12 @@
                   <div class="field field-full">
                     <label class="label" for="pNotes">ملاحظات</label>
                     <textarea class="input input-textarea" id="pNotes" rows="3" placeholder="أي ملاحظات إضافية (اختياري)"></textarea>
+                  </div>
+                  <div class="field field-full" id="existingPatientBar" style="display:none;">
+                    <div class="existing-patient-bar">
+                      <span id="existingPatientMsg"></span>
+                      <button type="button" class="btn-ghost btn-sm" id="clearSelectedPatientBtn">إلغاء اختيار المريض السابق</button>
+                    </div>
                   </div>
                   <div class="field field-full form-actions">
                     <button type="submit" class="btn-primary">

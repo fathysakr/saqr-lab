@@ -1178,6 +1178,9 @@ a { color: inherit; }
 .patient-suggestion:hover { background: #F2F7F5; }
 .patient-suggestion .sr-name { display: block; font-weight: 700; color: var(--ink); }
 .patient-suggestion .sr-meta { display: block; font-size: 11px; color: #7A827F; margin-top: 3px; direction: ltr; text-align: right; }
+.existing-patient-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; background:#EEF6F2; border:1px solid #CFE0D8; border-radius:12px; color:#2F5E4E; font-size:13px; font-weight:600; }
+.existing-patient-bar .btn-ghost { white-space: nowrap; }
+.input-readonly { background:#F3F6F5 !important; color:#5E6A66; cursor:not-allowed; }
 
 .extra-tests { display: flex; flex-direction: column; gap: 8px; }
 .extra-test-row { display: grid; grid-template-columns: 1fr 150px 44px; gap: 8px; align-items: center; }
