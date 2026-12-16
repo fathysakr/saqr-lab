@@ -516,6 +516,81 @@
     return '';
   }
 
+  const TEST_NAME_EN = {
+    CBC:'Complete Blood Count (CBC)',FBS:'Fasting Blood Sugar (FBS)',PPBS:'Postprandial Blood Sugar (2h PP)',RBS:'Random Blood Sugar (RBS)',HBA1C:'Hemoglobin A1c (HbA1c)',
+    LIPID:'Lipid Profile',LFT:'Liver Function Tests',ALT:'ALT (SGPT)',AST:'AST (SGOT)',KFT:'Kidney Function Tests',CREAT:'Creatinine',UREA:'Urea',URIC:'Uric Acid',
+    ELECT:'Electrolytes',NA:'Sodium (Na)',K:'Potassium (K)',CA:'Calcium (Ca)',IRON:'Iron (Fe)',FERR:'Ferritin',VITD:'Vitamin D (25-OH)',VITB12:'Vitamin B12',
+    THYROID:'Thyroid Profile (TSH, FT3, FT4)',TSH:'TSH',FT4:'Free T4',FT3:'Free T3',CRP:'C-Reactive Protein (CRP)',ESR:'ESR',
+    URINE:'Complete Urine Analysis',STOOL:'Stool Analysis',PT:'Prothrombin Time (PT/INR)',PTT:'PTT',BHCG:'Pregnancy Test (Beta hCG)',HCGQ:'Quantitative Beta hCG',
+    PROL:'Prolactin',PSA:'Total PSA',HBSAG:'HBsAg',HCV:'HCV Antibodies',HIV:'HIV I/II Antibodies',TROP:'Troponin I',CKMB:'CK-MB',BG:'Blood Group & Rh',SEMEN:'Semen Analysis'
+  };
+  const PARAM_NAME_EN = {
+    CBC:{hb:'Hemoglobin',rbc:'Red Blood Cells (RBC)',hct:'Hematocrit (HCT)',mcv:'MCV',mch:'MCH',mchc:'MCHC',plt:'Platelets',wbc:'White Blood Cells (WBC)',neut:'Neutrophils',lymph:'Lymphocytes',mono:'Monocytes',eos:'Eosinophils',baso:'Basophils'},
+    FBS:{fbs:'Fasting Glucose (FBS)'},PPBS:{ppbs:'2h Postprandial Glucose'},RBS:{rbs:'Random Glucose (RBS)'},HBA1C:{hba1c:'HbA1c',eag:'Estimated Average Glucose (eAG)'},
+    LIPID:{chol:'Total Cholesterol',tg:'Triglycerides',hdl:'HDL Cholesterol',ldl:'LDL Cholesterol',vldl:'VLDL',risk:'Cholesterol/HDL Ratio'},
+    LFT:{alt:'ALT (SGPT)',ast:'AST (SGOT)',alp:'Alkaline Phosphatase (ALP)',ggt:'GGT',tbili:'Total Bilirubin',dbili:'Direct Bilirubin',ibili:'Indirect Bilirubin',alb:'Albumin',tp:'Total Protein',ag:'A/G Ratio'},
+    ALT:{alt:'ALT (SGPT)'},AST:{ast:'AST (SGOT)'},
+    KFT:{urea:'Urea',bun:'BUN',creat:'Creatinine',ua:'Uric Acid'},CREAT:{creat:'Creatinine'},UREA:{urea:'Urea'},URIC:{ua:'Uric Acid'},
+    ELECT:{na:'Sodium (Na)',k:'Potassium (K)',ca:'Calcium (Ca)'},NA:{na:'Sodium (Na)'},K:{k:'Potassium (K)'},CA:{ca:'Calcium (Ca)'},
+    IRON:{iron:'Serum Iron',tibc:'TIBC',transf:'Transferrin Saturation'},FERR:{ferr:'Ferritin'},VITD:{vitd:'Vitamin D (25-OH)'},VITB12:{b12:'Vitamin B12'},
+    THYROID:{tsh:'TSH',ft3:'Free T3',ft4:'Free T4'},TSH:{tsh:'TSH'},FT4:{ft4:'Free T4'},FT3:{ft3:'Free T3'},CRP:{crp:'CRP'},ESR:{esr:'ESR (1st hour)'},
+    URINE:{color:'Color',aspect:'Appearance',spgr:'Specific Gravity',ph:'pH',protein:'Protein',glucose:'Glucose',ketones:'Ketones',blood:'Blood',nitrite:'Nitrite',leuko:'Leukocytes',rbc_micro:'RBCs',wbc_micro:'Pus Cells (WBCs)',epith:'Epithelial Cells',crystals:'Crystals',casts:'Casts',bacteria:'Bacteria'},
+    STOOL:{color:'Color',consistency:'Consistency',mucus:'Mucus',blood:'Blood',parasites:'Parasites',ova:'Ova/Cysts',rbc_micro:'RBCs',wbc_micro:'Pus Cells',undigested:'Undigested Food'},
+    PT:{pt_patient:'Patient PT',pt_control:'Control PT',inr:'INR',activity:'Activity',ptt:'PTT'},PTT:{ptt:'PTT'},
+    BHCG:{bhcg:'Beta hCG (Qualitative)'},HCGQ:{bhcgq:'Beta hCG (Quantitative)'},
+    PROL:{prol:'Prolactin'},PSA:{psa:'Total PSA'},
+    HBSAG:{hbsag:'HBsAg'},HCV:{hcv:'HCV Antibodies'},HIV:{hiv:'HIV I/II Antibodies'},
+    TROP:{trop:'Troponin I'},CKMB:{ckmb:'CK-MB'},BG:{abo:'ABO Group',rh:'Rh Factor'},
+    SEMEN:{volume:'Volume',ph_s:'pH',liquef:'Liquefaction Time',visc:'Viscosity',count:'Concentration',total:'Total Count',mot_active:'Progressive Motility',mot_total:'Total Motility',morph:'Normal Morphology',pus:'Pus Cells',rbc:'RBCs',agglut:'Agglutination'}
+  };
+  function englishTestName(code, fallback) {
+    const c = String(code || '').trim().toUpperCase();
+    if (TEST_NAME_EN[c]) return TEST_NAME_EN[c];
+    const f = String(fallback || '').trim();
+    if (!f) return c || '—';
+    return /[A-Za-z]/.test(f) ? f : (c || f);
+  }
+  function englishParamName(code, key, fallback) {
+    const c = String(code || '').trim().toUpperCase();
+    const k = String(key || '').trim();
+    const m = PARAM_NAME_EN[c];
+    if (m && m[k]) return m[k];
+    const f = String(fallback || '').trim();
+    return /[A-Za-z]/.test(f) ? f : (k || f || '—');
+  }
+  function englishValue(value) {
+    const v = String(value == null ? '' : value).trim();
+    if (!v) return v;
+    const map = {
+      'سلبي (Negative)':'Negative','سلبي':'Negative','إيجابي (Positive)':'Positive','ايجابي (Positive)':'Positive','إيجابي':'Positive','ايجابي':'Positive',
+      'أصفر كهرماني':'Amber Yellow','اصفر كهرماني':'Amber Yellow','أصفر فاتح':'Light Yellow','اصفر فاتح':'Light Yellow','أصفر':'Yellow','اصفر':'Yellow',
+      'صافي (Clear)':'Clear','صافي':'Clear','عكر':'Turbid','طبيعي':'Normal','لينة':'Soft','متماسك':'Formed','سائل':'Liquid',
+      'لا يوجد':'None','قليل':'Few','معتدل':'Moderate','كثير':'Many','لم يُشاهد':'Not seen','لم يشاهد':'Not seen',
+      'لا يوجد (Nil)':'Nil','لا يوجد (None)':'None','لا يوجد (No growth)':'No growth','لم يتم العزل':'Not isolated',
+      'ذكر':'Male','أنثى':'Female','Positive (+)':'Positive (+)','Negative (-)':'Negative (-)'
+    };
+    if (map[v] !== undefined) return map[v];
+    if (/[A-Za-z]/.test(v)) return v.replace(/\s*\([^)]*[\u0600-\u06FF][^)]*\)\s*/g, '').trim() || v;
+    return v;
+  }
+  function englishRef(ref) {
+    let s = String(ref == null ? '' : ref).trim();
+    if (!s) return s;
+    const repl = [
+      [/(^|[^\u0600-\u06FF])ذ\s*:/g,'$1M:'],[/(^|[^\u0600-\u06FF])أ\s*:/g,'$1F:'],
+      [/حتى/g,'Up to'],[/أقل من/g,'Less than'],[/أكثر من/g,'More than'],[/طبيعي/g,'Normal'],
+      [/مرغوب:/g,'Desirable:'],[/كافٍ/g,'Sufficient'],[/نقص/g,'Deficiency'],[/غير كافٍ/g,'Insufficient'],[/سمية محتملة/g,'Possible toxicity'],
+      [/سالب/g,'Negative'],[/موجب/g,'Positive'],[/لا يوجد/g,'None'],[/قليل/g,'Few'],[/معتدل/g,'Moderate'],[/كثير/g,'Many'],
+      [/أصفر فاتح\/كهرماني/g,'Light yellow/Amber'],[/أصفر فاتح/g,'Light yellow'],[/كهرماني/g,'Amber'],[/صافي \(Clear\)/g,'Clear'],[/صافي/g,'Clear'],
+      [/حسب المرحلة/g,'By phase'],[/ساعة/g,'hour'],[/ثانية/g,'sec'],[/غير حامل/g,'Non-pregnant'],[/أسبوع/g,'week'],
+      [/ذكر/g,'Male'],[/أنثى/g,'Female']
+    ];
+    for (const [a,b] of repl) s = s.replace(a,b);
+    // fallback: if still contains Arabic and looks like common M/F pattern, do simple char replace
+    s = s.replace(/ذ\s*:/g,'M:').replace(/أ\s*:/g,'F:');
+    return s;
+  }
+
   function flagLabel(flag) {
     if (flag === 'H') return '<span class="flag flag-h">مرتفع ↑</span>';
     if (flag === 'L') return '<span class="flag flag-l">منخفض ↓</span>';
@@ -1437,25 +1512,28 @@
       } catch (e) { qrHtml = '<div class="print-qr-caption">QR unavailable</div>'; }
     }
     const testSections = tests.map(t => {
+      const code = String(t.code || '').trim();
       const rows = (t.results || []).map(r => {
-        const val = (r.value === '' || r.value == null) ? '—' : r.value;
+        const rawVal = (r.value === '' || r.value == null) ? '—' : r.value;
         return `
           <tr class="${r.flag === 'H' ? 'print-row-high' : (r.flag === 'L' ? 'print-row-low' : '')}">
-            <td>${escapeHtml(r.name || r.key)}</td>
-            <td class="print-val">${escapeHtml(val)}</td>
+            <td>${escapeHtml(englishParamName(code, r.key, r.name))}</td>
+            <td class="print-val">${escapeHtml(englishValue(rawVal))}</td>
             <td>${escapeHtml(r.unit || '—')}</td>
-            <td>${escapeHtml(r.ref || '—')}</td>
+            <td>${escapeHtml(englishRef(r.ref) || '—')}</td>
             <td>${englishFlag(r.flag)}</td>
           </tr>`;
       }).join('') || `<tr><td colspan="5">No structured results entered.</td></tr>`;
+      const summary = String(t.result_text || '').trim();
+      const showSummary = summary && /[A-Za-z]/.test(summary);
       return `
         <div class="print-test-block">
-          <h3 class="print-section-title">${escapeHtml(t.name || t.code)} <span class="print-test-code">(${escapeHtml(t.code || '')})</span></h3>
+          <h3 class="print-section-title">${escapeHtml(englishTestName(code, t.name))} <span class="print-test-code">(${escapeHtml(code)})</span></h3>
           <table class="print-table">
             <thead><tr><th>Test</th><th>Result</th><th>Unit</th><th>Reference Range</th><th>Flag</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
-          ${t.result_text ? `<p class="print-notes">${escapeHtml(t.result_text)}</p>` : ''}
+          ${showSummary ? `<p class="print-notes">${escapeHtml(summary)}</p>` : ''}
         </div>`;
     }).join('') || '<p class="print-notes">No tests attached to this report.</p>';
 
@@ -1482,7 +1560,7 @@
         <table class="print-info-table">
           <tbody>
             <tr><th>Patient Name</th><td>${escapeHtml(report.patient || '—')}</td><th>Age</th><td>${escapeHtml(report.age == null ? '—' : report.age)}</td></tr>
-            <tr><th>Gender</th><td>${escapeHtml(report.gender || '—')}</td><th>File Number</th><td>${escapeHtml(report.file_number || '—')}</td></tr>
+            <tr><th>Gender</th><td>${escapeHtml(englishValue(report.gender) || '—')}</td><th>File Number</th><td>${escapeHtml(report.file_number || '—')}</td></tr>
             <tr><th>Referring Doctor</th><td>${escapeHtml(report.doctor_name || '—')}</td><th>Sample Date</th><td>${escapeHtml(report.date || '—')} ${escapeHtml(report.time || '')}</td></tr>
             <tr><th>First Print Date / Delivery Date</th><td colspan="3">${escapeHtml(formatDeliveryDate(delivery))}</td></tr>
           </tbody>
@@ -1559,8 +1637,8 @@
       (t.results || []).forEach(r => {
         rows.push([
           report.report_number, report.patient, report.file_number, report.doctor_name,
-          report.date, report.first_printed_at || '', t.name, t.code,
-          r.name, r.value, r.unit, r.ref, r.flag || ''
+          report.date, report.first_printed_at || '', englishTestName(t.code, t.name), t.code,
+          englishParamName(t.code, r.key, r.name), englishValue(r.value), r.unit, englishRef(r.ref), r.flag || ''
         ]);
       });
     });

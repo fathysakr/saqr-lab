@@ -403,11 +403,18 @@ app.get('/api/reports/:id/qr', requireAuth, ah(async (req, res) => {
   const report = await store.getReport(req.params.id);
   if (!report) return res.status(404).json({ error: 'لم يتم العثور على التقرير.' });
   const verifyUrl = baseUrl(req) + '/verify?r=' + encodeURIComponent(report.report_number);
+  const testsEn = (report.tests || []).map(t => {
+    const name = String(t.name || '').trim();
+    const code = String(t.code || '').trim().toUpperCase();
+    if (/[A-Za-z]/.test(name)) return name;
+    return code || name || 'Test';
+  }).join(', ');
   const text = [
     'Saqr Lab Report',
     'ID: ' + report.report_number,
     'File: ' + (report.file_number || '—'),
     'Delivery: ' + (report.first_printed_at ? new Date(report.first_printed_at).toISOString().slice(0, 10) : '—'),
+    'Tests: ' + (testsEn || '—'),
     'Verify: ' + verifyUrl
   ].join('\n');
   const dataUrl = await QRCode.toDataURL(text, {
@@ -494,7 +501,11 @@ ${info ? `
 <tr><td>Age / Gender</td><td>${escapeHtml(info.age == null ? '—' : info.age)} / ${escapeHtml(info.gender || '—')}</td></tr>
 <tr><td>Doctor</td><td>${escapeHtml(info.doctor_name || '—')}</td></tr>
 <tr><td>Delivery date</td><td>${escapeHtml(info.first_printed_at ? new Date(info.first_printed_at).toISOString().slice(0, 10) : '—')}</td></tr>
-<tr><td>Tests</td><td>${escapeHtml((info.tests || []).map(t => t.name).join(', ') || '—')}</td></tr>
+<tr><td>Tests</td><td>${escapeHtml((info.tests || []).map(t => {
+  const name = String(t.name || '').trim();
+  const code = String(t.code || '').trim().toUpperCase();
+  return /[A-Za-z]/.test(name) ? name : (code || name || '—');
+}).join(', ') || '—')}</td></tr>
 </table>` : '<h2>Report not found</h2><p>The QR code does not match a report in this system.</p>'}
 <p class="note">This public verification page shows basic report data only. Medical results are available to authorised lab users.</p>
 </div></body></html>`);
