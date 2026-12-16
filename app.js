@@ -564,13 +564,17 @@
     const map = {
       'سلبي (Negative)':'Negative','سلبي':'Negative','إيجابي (Positive)':'Positive','ايجابي (Positive)':'Positive','إيجابي':'Positive','ايجابي':'Positive',
       'أصفر كهرماني':'Amber Yellow','اصفر كهرماني':'Amber Yellow','أصفر فاتح':'Light Yellow','اصفر فاتح':'Light Yellow','أصفر':'Yellow','اصفر':'Yellow',
-      'صافي (Clear)':'Clear','صافي':'Clear','عكر':'Turbid','طبيعي':'Normal','لينة':'Soft','متماسك':'Formed','سائل':'Liquid',
-      'لا يوجد':'None','قليل':'Few','معتدل':'Moderate','كثير':'Many','لم يُشاهد':'Not seen','لم يشاهد':'Not seen',
-      'لا يوجد (Nil)':'Nil','لا يوجد (None)':'None','لا يوجد (No growth)':'No growth','لم يتم العزل':'Not isolated',
+      'بني':'Brown','بني داكن':'Dark Brown',
+      'صافي (Clear)':'Clear','صافي':'Clear','عكر قليلًا':'Slightly turbid','عكر قليلا':'Slightly turbid','عكر (Turbid)':'Turbid','عكر':'Turbid',
+      'طبيعي':'Normal','طبيعية':'Normal','لينة':'Soft','متماسك':'Formed','متماسك (Formed)':'Formed','سائل':'Liquid',
+      'لا يوجد':'None','لا يوجد/قليل':'None/Few','قليل':'Few','معتدل':'Moderate','كثير':'Many',
+      'لم يُشاهد':'Not seen','لم يشاهد':'Not seen','لا يوجد (Nil)':'Nil','لا يوجد (None)':'None','لا يوجد (No growth)':'No growth','لم يتم العزل':'Not isolated',
+      'موجود (+)':'Present (+)','موجود (++)':'Present (++)','موجود (+++)':'Present (+++)','أثر (Trace)':'Trace','اثر (Trace)':'Trace',
       'ذكر':'Male','أنثى':'Female','Positive (+)':'Positive (+)','Negative (-)':'Negative (-)'
     };
     if (map[v] !== undefined) return map[v];
     if (/[A-Za-z]/.test(v)) return v.replace(/\s*\([^)]*[\u0600-\u06FF][^)]*\)\s*/g, '').trim() || v;
+    // last-resort: return original only if no mapping; better than hiding value
     return v;
   }
   function englishRef(ref) {
@@ -578,17 +582,24 @@
     if (!s) return s;
     const repl = [
       [/(^|[^\u0600-\u06FF])ذ\s*:/g,'$1M:'],[/(^|[^\u0600-\u06FF])أ\s*:/g,'$1F:'],
-      [/حتى/g,'Up to'],[/أقل من/g,'Less than'],[/أكثر من/g,'More than'],[/طبيعي/g,'Normal'],
+      [/\(ذ\)/g,'(M)'],[/\(أ\)/g,'(F)'],
+      [/حتى/g,'Up to'],[/أقل من/g,'Less than'],[/أكثر من/g,'More than'],[/طبيعي(?:ة)?/g,'Normal'],
       [/مرغوب:/g,'Desirable:'],[/كافٍ/g,'Sufficient'],[/نقص/g,'Deficiency'],[/غير كافٍ/g,'Insufficient'],[/سمية محتملة/g,'Possible toxicity'],
-      [/سالب/g,'Negative'],[/موجب/g,'Positive'],[/لا يوجد/g,'None'],[/قليل/g,'Few'],[/معتدل/g,'Moderate'],[/كثير/g,'Many'],
+      [/سالب/g,'Negative'],[/موجب/g,'Positive'],[/لا يوجد\/قليل/g,'None/Few'],[/لا يوجد/g,'None'],[/قليلًا|قليلا/g,'slightly'],[/قليل/g,'Few'],[/معتدل/g,'Moderate'],[/كثير/g,'Many'],
       [/أصفر فاتح\/كهرماني/g,'Light yellow/Amber'],[/أصفر فاتح/g,'Light yellow'],[/كهرماني/g,'Amber'],[/صافي \(Clear\)/g,'Clear'],[/صافي/g,'Clear'],
+      [/متماسك \(Formed\)/g,'Formed'],[/متماسك/g,'Formed'],[/بني/g,'Brown'],
       [/حسب المرحلة/g,'By phase'],[/ساعة/g,'hour'],[/ثانية/g,'sec'],[/غير حامل/g,'Non-pregnant'],[/أسبوع/g,'week'],
-      [/ذكر/g,'Male'],[/أنثى/g,'Female']
+      [/بدون علاج/g,'untreated'],[/ذكر/g,'Male'],[/أنثى/g,'Female'],[/عكر/g,'Turbid']
     ];
     for (const [a,b] of repl) s = s.replace(a,b);
-    // fallback: if still contains Arabic and looks like common M/F pattern, do simple char replace
-    s = s.replace(/ذ\s*:/g,'M:').replace(/أ\s*:/g,'F:');
-    return s;
+    // fallback for any remaining M/F markers
+    s = s.replace(/ذ\s*:/g,'M:').replace(/أ\s*:/g,'F:').replace(/\(ذ\)/g,'(M)').replace(/\(أ\)/g,'(F)');
+    // remove any leftover Arabic parenthetical labels when Latin equivalent already present
+    s = s.replace(/\s*\(([^)]*[\u0600-\u06FF][^)]*)\)/g, (m) => {
+      // keep if the whole thing has no latin outside; otherwise drop arabic-only parenthetical
+      return '';
+    });
+    return s.trim();
   }
 
   function flagLabel(flag) {
